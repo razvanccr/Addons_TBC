@@ -1,0 +1,7 @@
+## Interface: 20505
+## Title: NamePlates TBC
+## Notes: MidnightNameplates-inspired custom nameplates
+## Author: NamePlates_TBC
+## Version: 5.0.0
+## SavedVariables: NPTBC_DB
+NamePlates_TBC.lua

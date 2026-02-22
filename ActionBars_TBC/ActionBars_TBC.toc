@@ -1,0 +1,15 @@
+## Interface: 20505
+## Title: ActionBars TBC
+## Notes: Action bars for Anniversary/TBC
+## Author: RetroZerg (Adapted for TBC standalone)
+## Version: 1.0.0
+## SavedVariables: ActionBarsTBC_DB
+
+ActionBars_Constants.lua
+ActionBars_XPBar.lua
+ActionBars_RepBar.lua
+ActionBars_Buttons.lua
+ActionBars_Bags.lua
+ActionBars_MicroMenu.lua
+ActionBars_VehiclePossess.lua
+ActionBars_Main.lua

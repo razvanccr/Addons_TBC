@@ -1,0 +1,198 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/ UI.xsd">
+
+	<!-- Base Castbar Template -->
+	<StatusBar name="CastBarDF_Template" virtual="true" toplevel="true" hidden="true">
+		<Size x="179" y="11" />
+		<Anchors>
+			<Anchor point="CENTER" x="0" y="0" />
+		</Anchors>
+		<BarTexture file="Interface\AddOns\CastBar_TBC\Textures\CastingBarStandard2" />
+		<BarColor r="1.0" g="1.0" b="1.0" />
+		<Layers>
+			<!-- Background Layer -->
+			<Layer level="BACKGROUND" textureSubLevel="0">
+				<Texture parentKey="TextBorder" file="Interface\AddOns\CastBar_TBC\Textures\uicastingbar">
+					<Anchors>
+						<Anchor point="TOPLEFT" x="0" y="0" />
+						<Anchor point="BOTTOMRIGHT" x="0" y="-14" />
+					</Anchors>
+					<TexCoords left="0.001953125" right="0.412109375" top="0.00390625" bottom="0.11328125" />
+				</Texture>
+			</Layer>
+			<Layer level="BACKGROUND" textureSubLevel="2">
+				<Texture parentKey="Background" file="Interface\AddOns\CastBar_TBC\Textures\uicastingbar2x">
+					<Anchors>
+						<Anchor point="TOPLEFT" x="-1" y="1" />
+						<Anchor point="BOTTOMRIGHT" x="1" y="-1" />
+					</Anchors>
+					<TexCoords left="0.0009765625" right="0.4130859375" top="0.3671875" bottom="0.41796875" />
+				</Texture>
+			</Layer>
+
+			<!-- Shield Icon (non-interruptible) -->
+			<Layer level="ARTWORK" textureSubLevel="3">
+				<Texture parentKey="BorderShield" file="Interface\AddOns\CastBar_TBC\Textures\uicastingbar2x" hidden="true">
+					<Size x="25" y="28.5" />
+					<TexCoords left="0.000976562" right="0.0742188" top="0.796875" bottom="0.970703" />
+					<Anchors>
+						<Anchor point="RIGHT" relativeTo="$parent" relativePoint="LEFT" x="-0.19" y="-2.2" />
+					</Anchors>
+				</Texture>
+			</Layer>
+
+			<!-- Spell Icon -->
+			<Layer level="ARTWORK" textureSubLevel="4">
+				<Texture parentKey="Icon" hidden="true">
+					<Size x="16" y="16" />
+					<Anchors>
+						<Anchor point="RIGHT" relativeTo="$parent" relativePoint="LEFT" x="-7" y="-4" />
+					</Anchors>
+				</Texture>
+			</Layer>
+
+			<!-- Flash/Glow Effects -->
+			<Layer level="OVERLAY" textureSubLevel="1">
+				<Texture parentKey="Flash" file="Interface\AddOns\CastBar_TBC\Textures\uicastingbar2x" alphaMode="ADD" hidden="true">
+					<Anchors>
+						<Anchor point="TOPLEFT" x="-1" y="1" />
+						<Anchor point="BOTTOMRIGHT" x="1" y="-1" />
+					</Anchors>
+					<TexCoords left="0.0009765625" right="0.4169921875" top="0.2421875" bottom="0.30078125" />
+				</Texture>
+
+				<!-- Spell Name Text -->
+				<FontString parentKey="Text" inherits="GameFontHighlightSmall">
+					<Size x="185" y="16" />
+					<Anchors>
+						<Anchor point="BOTTOM" x="0" y="-15" />
+					</Anchors>
+				</FontString>
+
+				<!-- Spell Name Text (Compact) -->
+				<FontString parentKey="TextCompact" inherits="GameFontHighlightSmall" justifyH="LEFT">
+					<Size x="185" y="16" />
+					<Anchors>
+						<Anchor point="BOTTOMLEFT" x="7" y="-15" />
+					</Anchors>
+				</FontString>
+
+				<!-- Cast Time Text (right-side, hidden — kept for layout reference) -->
+				<FontString parentKey="CastTimeText" inherits="GameFontHighlightLarge" hidden="true">
+					<Anchors>
+						<Anchor point="LEFT" relativePoint="RIGHT" x="10" y="0" />
+					</Anchors>
+				</FontString>
+
+				<!-- Cast Time Text (Compact, shown under bar) -->
+				<FontString parentKey="CastTimeTextCompact" inherits="GameFontHighlightSmall" justifyH="RIGHT">
+					<Size y="16" />
+					<Anchors>
+						<Anchor point="BOTTOMRIGHT" relativePoint="BOTTOMRIGHT" x="-7" y="-15" />
+					</Anchors>
+				</FontString>
+			</Layer>
+
+			<!-- Spark -->
+			<Layer level="OVERLAY" textureSubLevel="2">
+				<Texture parentKey="Spark" file="Interface\AddOns\CastBar_TBC\Textures\uicastingbar2x">
+					<Size x="6" y="20" />
+					<Anchors>
+						<Anchor point="CENTER" x="0" y="0" />
+					</Anchors>
+					<TexCoords left="0.076171875" right="0.0859375" top="0.796875" bottom="0.9140625" />
+				</Texture>
+			</Layer>
+		</Layers>
+	</StatusBar>
+
+	<!-- Player Castbar -->
+	<StatusBar name="CastBarTBC_Player" inherits="CastBarDF_Template" parent="UIParent" toplevel="true" enableMouse="false" hidden="true">
+		<Anchors>
+			<Anchor point="CENTER" relativePoint="BOTTOM" x="0" y="245" />
+		</Anchors>
+		<Scripts>
+			<OnLoad>
+				for k, v in pairs(CastBarDFMixin) do
+					self[k] = v
+				end
+				self:OnLoad('player')
+				self:SetAlpha(1.0)
+			</OnLoad>
+			<OnEvent>
+				self:OnEvent(event, ...)
+			</OnEvent>
+			<OnUpdate>
+				self:OnUpdate(elapsed)
+			</OnUpdate>
+		</Scripts>
+	</StatusBar>
+
+	<!-- Target Castbar -->
+	<StatusBar name="CastBarTBC_Target" inherits="CastBarDF_Template" parent="UIParent" toplevel="true" enableMouse="false" hidden="true">
+		<Size x="105" y="7" />
+		<Anchors>
+			<Anchor point="TOPLEFT" relativeTo="TargetFrame" relativePoint="BOTTOMLEFT" x="5" y="-20" />
+		</Anchors>
+		<Scripts>
+			<OnLoad>
+				for k, v in pairs(CastBarDFMixin) do
+					self[k] = v
+				end
+				self:OnLoad('target')
+				self:SetIconShown(true)
+				self:SetAlpha(1.0)
+			</OnLoad>
+			<OnEvent>
+				self:OnEvent(event, ...)
+			</OnEvent>
+			<OnUpdate>
+				self:OnUpdate(elapsed)
+			</OnUpdate>
+		</Scripts>
+	</StatusBar>
+
+	<!-- Hide Default Castbars + Slash Commands -->
+	<Frame name="CastBarTBC_HideDefaults">
+		<Scripts>
+			<OnLoad>
+				-- Hide default player castbar
+				if CastingBarFrame then
+					CastingBarFrame:UnregisterAllEvents()
+					CastingBarFrame:Hide()
+				end
+				if PlayerCastingBarFrame then
+					PlayerCastingBarFrame:UnregisterAllEvents()
+					PlayerCastingBarFrame:Hide()
+				end
+
+				-- Hide default target castbar
+				if TargetFrameSpellBar then
+					TargetFrameSpellBar:UnregisterAllEvents()
+					TargetFrameSpellBar:Hide()
+				end
+
+				-- Test command: visually verify the player castbar is working
+				SLASH_CASTBARTEST1 = "/cbtest"
+				SlashCmdList["CASTBARTEST"] = function(msg)
+					if CastBarTBC_Player then
+						print("|cff00ff00Testing player castbar...|r")
+						CastBarTBC_Player:SetMinMaxValues(0, 1)
+						CastBarTBC_Player:SetValue(0.5)
+						CastBarTBC_Player:SetAlpha(1.0)
+						CastBarTBC_Player:Show()
+						if CastBarTBC_Player.TextCompact then
+							CastBarTBC_Player.TextCompact:SetText("Test Cast")
+						end
+						if CastBarTBC_Player.Spark then
+							CastBarTBC_Player.Spark:Show()
+						end
+						print("Frame:", CastBarTBC_Player:GetName(), "Shown:", CastBarTBC_Player:IsShown())
+					else
+						print("|cffff0000CastBarTBC_Player not found!|r")
+					end
+				end
+			</OnLoad>
+		</Scripts>
+	</Frame>
+
+</Ui>

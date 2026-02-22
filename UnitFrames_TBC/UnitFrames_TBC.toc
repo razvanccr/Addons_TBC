@@ -1,0 +1,9 @@
+## Interface: 20400
+## Title: UnitFrames TBC
+## Notes: Dragonflight-inspired unit frames for TBC 2.4.3
+## Author:
+## Version: 1.0
+
+UnitFrames_TBC.lua
+TargetFrame.lua
+PartyFrame.lua
