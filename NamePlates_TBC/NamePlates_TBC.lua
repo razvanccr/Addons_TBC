@@ -27,6 +27,10 @@ local CB_MASK        = CB_DIR .. "CastingBarMask"
 local CB_SPARK       = CB_DIR .. "CastingBarSpark"
 local CB_INTERRUPTED = CB_DIR .. "CastingBarInterrupted2"
 
+-- Shared CastBar_TBC spritesheet for matching visual style
+local CB_CBTBC       = "Interface\\AddOns\\CastBar_TBC\\Textures\\"
+local CB_SPRITESHEET = CB_CBTBC .. "uicastingbar2x"
+
 ---------------------------------------------------------------------------
 -- Font size presets
 ---------------------------------------------------------------------------
@@ -379,7 +383,7 @@ end
 -- Update: power
 ---------------------------------------------------------------------------
 local function UpdatePower(plate, unit)
-    if not NPTBC_DB["POWERBAR"] then
+    if not NPTBC_DB["POWERBAR"] or UnitCanAttack("player", unit) then
         HidePowerBar(plate)
         return
     end
@@ -403,36 +407,113 @@ local function UpdatePower(plate, unit)
 end
 
 ---------------------------------------------------------------------------
--- Cast bar: show / hide
+-- Cast bar: hide / start / show  (HideCastBar must be defined first)
 ---------------------------------------------------------------------------
-local function ShowCastBar(plate)
-    if plate == nil then return end
-    if plate.NPTBC == nil then return end
-    if plate.NPTBC_CB and plate.NPTBC_CB.unit then
-        local spell, _, _, startTime, endTime = UnitCastingInfo(plate.NPTBC_CB.unit)
-        if spell then
-            plate.NPTBC_PO:SetHeight(0)  -- hide power bar while casting
-            plate.NPTBC_CB:Show()
-            plate.NPTBC_CB.NPTBC_CBTEXT.TEXT_NAME:SetText(spell)
-            plate.NPTBC_CB:SetMinMaxValues(startTime, endTime)
-            plate.NPTBC_CB:SetValue(GetTime() * 1000)
-        end
-    end
-end
-
 local function HideCastBar(plate)
     if plate == nil then return end
     if plate.NPTBC == nil then return end
     if plate.NPTBC_CB then
-        plate.NPTBC_CB.NPTBC_CBTEXT.TEXT_CUR:SetText("")
-        if plate.NPTBC_CB.Spark then plate.NPTBC_CB.Spark:Hide() end
-        plate.NPTBC_CB.interruptTime = nil
-        plate.NPTBC_CB.isChannel = nil
-        plate.NPTBC_CB:Hide()
-        -- restore power bar if it was visible before the cast
-        if NPTBC_DB["POWERBAR"] and plate.NPTBC_PO and plate.NPTBC_PO:GetAlpha() > 0 then
-            plate.NPTBC_PO:SetHeight(NPTBC_DB["POWERBARHEIGHT"])
+        local cb = plate.NPTBC_CB
+        cb.NPTBC_CBTEXT.TEXT_CUR:SetText("")
+        cb.NPTBC_CBTEXT.TEXT_NAME:SetText("")
+        if cb.Spark then cb.Spark:Hide() end
+        if cb.Icon then cb.Icon:Hide() end
+        cb.interruptTime = nil
+        cb.casting    = false
+        cb.channeling = false
+        cb._pollTimer = 0
+        cb:GetStatusBarTexture():SetDesaturated(false)
+        cb:Hide()
+        -- Only restore power bar for friendly units (not enemies)
+        if NPTBC_DB["POWERBAR"] and plate.NPTBC_PO then
+            local u = cb.unit
+            if u and not UnitCanAttack("player", u) then
+                ShowPowerBar(plate)
+            end
         end
+    end
+end
+
+-- StartCastBar: mirrors CastBarDFMixin:StartCast — elapsed-based, channel drains.
+-- spellID_hint: spellID from event args, used as fallback if UnitCastingInfo returns nil
+-- (UnitCastingInfo is unreliable for enemy nameplate units in TBC Anniversary)
+local function StartCastBar(plate, unit, spellID_hint)
+    if plate == nil or plate.NPTBC == nil then return end
+    local cb = plate.NPTBC_CB
+    if not cb then return end
+
+    local name, texture, castValue, maxValue, notInterruptible, isChannel
+
+    -- Try channel info first
+    local cn, _, ct, cs, ce, _, cni = UnitChannelInfo(unit)
+    if cn and cs and ce and ce > cs then
+        name = cn; texture = ct; notInterruptible = cni; isChannel = true
+        maxValue  = (ce - cs) / 1000
+        castValue = math.max(0, (ce / 1000) - GetTime())
+    else
+        -- Try regular cast info
+        local rn, _, rt, rs, re, _, _, rni = UnitCastingInfo(unit)
+        if rn and rs and re and re > rs then
+            name = rn; texture = rt; notInterruptible = rni; isChannel = false
+            maxValue  = (re - rs) / 1000
+            castValue = math.max(0, GetTime() - (rs / 1000))
+        elseif spellID_hint then
+            -- Fallback: UnitCastingInfo failed (common for hostile nameplate units).
+            -- Use GetSpellInfo for name/icon and base castTime for duration.
+            -- Duration won't reflect haste but is functional.
+            local sn, _, st, _, _, _, sCastTime = GetSpellInfo(spellID_hint)
+            if sn and sCastTime and sCastTime > 0 then
+                name = sn; texture = st; notInterruptible = false; isChannel = false
+                maxValue  = sCastTime / 1000
+                castValue = 0
+            else
+                return  -- Instant cast or unknown spell
+            end
+        else
+            return  -- No cast info available
+        end
+    end
+
+    if maxValue <= 0 then return end
+    HidePowerBar(plate)
+
+    if isChannel then
+        cb:SetStatusBarTexture(CB_CHANNEL)
+        cb.casting    = false
+        cb.channeling = true
+    else
+        cb:SetStatusBarTexture(CB_FILL)
+        cb.casting    = true
+        cb.channeling = false
+    end
+
+    cb.value    = castValue
+    cb.maxValue = maxValue
+    cb:GetStatusBarTexture():SetDesaturated(notInterruptible and true or false)
+    cb:SetMinMaxValues(0, maxValue)
+    cb:SetValue(castValue)
+    cb.interruptTime = nil
+
+    cb.NPTBC_CBTEXT.TEXT_NAME:SetText(name)
+    cb.NPTBC_CBTEXT.TEXT_CUR:SetText("")
+
+    if cb.Icon then
+        if texture then
+            cb.Icon:SetTexture(texture)
+            cb.Icon:Show()
+        else
+            cb.Icon:Hide()
+        end
+    end
+
+    cb:Show()
+end
+
+local function ShowCastBar(plate)
+    if plate == nil then return end
+    if plate.NPTBC == nil then return end
+    if plate.NPTBC_CB and plate.NPTBC_CB.unit then
+        StartCastBar(plate, plate.NPTBC_CB.unit)
     end
 end
 
@@ -551,105 +632,98 @@ local function AddUF(np)
         np.NPTBC_CB:SetPoint("TOP", np.NPTBC_PO, "BOTTOM", 0, 0)
         np.NPTBC_CB:SetScript("OnUpdate", function(sel, elapsed)
             if not NPTBC_DB["CASTBAR"] then
+                sel.casting = false
+                sel.channeling = false
                 HideCastBar(np)
                 return
             end
-            -- interrupted flash: hold the bar for ~0.4s then hide
+            -- interrupted flash: hold for ~0.4s then hide
             if sel.interruptTime then
                 if GetTime() < sel.interruptTime then return end
                 sel.interruptTime = nil
-                -- restore standard fill texture before hiding
-                sel:SetStatusBarTexture(CB_FILL)
-                sel:GetStatusBarTexture():SetMask(CB_MASK)
-                sel:GetStatusBarTexture():SetHorizTile(false)
+                sel:GetStatusBarTexture():SetDesaturated(false)
                 HideCastBar(np)
                 return
             end
-            if sel.unit == nil then return end
-            local spellName, _, icon, _, endTime, _, _, notInterruptible = UnitChannelInfo(sel.unit)
-            if spellName then
-                if endTime then
-                    sel.Shield:SetShown(notInterruptible)
-                    local currentTime = GetTime() * 1000
-                    sel:SetValue(currentTime)
-                    sel.NPTBC_CBTEXT.TEXT_CUR:SetText(string.format("%0.1f", (endTime - currentTime) / 1000) .. "s")
-                    sel.Icon:SetTexture(icon)
-                    -- Channel texture
-                    if not sel.isChannel then
-                        sel.isChannel = true
-                        sel:SetStatusBarTexture(CB_CHANNEL)
-                        sel:GetStatusBarTexture():SetMask(CB_MASK)
-                        sel:GetStatusBarTexture():SetHorizTile(false)
-                    end
-                    -- Spark
-                    local min, max = sel:GetMinMaxValues()
-                    if max > min then
-                        local frac = math.max(0, math.min(1, (currentTime - min) / (max - min)))
-                        sel.Spark:ClearAllPoints()
-                        sel.Spark:SetPoint("CENTER", sel, "LEFT", frac * sel:GetWidth(), 0)
-                        sel.Spark:Show()
-                    end
-                else
+            if sel.casting then
+                sel.value = sel.value + elapsed
+                if sel.value >= sel.maxValue then
+                    sel:SetValue(sel.maxValue)
                     HideCastBar(np)
+                    return
                 end
-            else
-                local _, _, castIcon, _, castEndTime, _, _, castNotInterruptible = UnitCastingInfo(sel.unit)
-                if castEndTime then
-                    sel.Shield:SetShown(castNotInterruptible)
-                    local currentTime = GetTime() * 1000
-                    sel:SetValue(currentTime)
-                    sel.NPTBC_CBTEXT.TEXT_CUR:SetText(string.format("%0.1f", (castEndTime - currentTime) / 1000) .. "s")
-                    sel.Icon:SetTexture(castIcon)
-                    -- Standard cast texture
-                    if sel.isChannel then
-                        sel.isChannel = false
-                        sel:SetStatusBarTexture(CB_FILL)
-                        sel:GetStatusBarTexture():SetMask(CB_MASK)
-                        sel:GetStatusBarTexture():SetHorizTile(false)
-                    end
-                    -- Spark
-                    local min, max = sel:GetMinMaxValues()
-                    if max > min then
-                        local frac = math.max(0, math.min(1, (currentTime - min) / (max - min)))
-                        sel.Spark:ClearAllPoints()
-                        sel.Spark:SetPoint("CENTER", sel, "LEFT", frac * sel:GetWidth(), 0)
-                        sel.Spark:Show()
-                    end
-                else
+                sel:SetValue(sel.value)
+                sel.NPTBC_CBTEXT.TEXT_CUR:SetText(string.format("%0.1f", sel.maxValue - sel.value) .. "s")
+                if sel.Spark then
+                    local frac = math.max(0, math.min(1, sel.value / sel.maxValue))
+                    sel.Spark:SetPoint("CENTER", sel, "LEFT", frac * sel:GetWidth(), 0)
+                    sel.Spark:Show()
+                end
+            elseif sel.channeling then
+                sel.value = sel.value - elapsed
+                if sel.value <= 0 then
+                    sel:SetValue(0)
                     HideCastBar(np)
+                    return
+                end
+                sel:SetValue(sel.value)
+                sel.NPTBC_CBTEXT.TEXT_CUR:SetText(string.format("%0.1f", sel.value) .. "s")
+                if sel.Spark then
+                    local frac = math.max(0, math.min(1, sel.value / sel.maxValue))
+                    sel.Spark:SetPoint("CENTER", sel, "LEFT", frac * sel:GetWidth(), 0)
+                    sel.Spark:Show()
+                end
+            elseif sel.unit then
+                -- Polling fallback: catch casts if UnitCastingInfo was delayed at event time
+                sel._pollTimer = (sel._pollTimer or 0) + elapsed
+                if sel._pollTimer >= 0.15 then
+                    sel._pollTimer = 0
+                    StartCastBar(np, sel.unit)
                 end
             end
         end)
 
         np.NPTBC_CB:SetStatusBarTexture(CB_FILL)
         np.NPTBC_CB:SetStatusBarColor(1, 1, 1, 1)
-        np.NPTBC_CB:GetStatusBarTexture():SetMask(CB_MASK)
-        np.NPTBC_CB:GetStatusBarTexture():SetHorizTile(false)
+        -- no SetMask — matching CastBar_TBC fill style
 
-        AddTexture(np.NPTBC_CB, "NPTBC_CB_BG", CB_BG, "BACKGROUND")
+        -- Background: uicastingbar2x background region (same as CastBar_TBC)
+        AddTexture(np.NPTBC_CB, "NPTBC_CB_BG", CB_SPRITESHEET, "BACKGROUND")
+        np.NPTBC_CB.NPTBC_CB_BG:ClearAllPoints()
+        np.NPTBC_CB.NPTBC_CB_BG:SetPoint("TOPLEFT", np.NPTBC_CB, "TOPLEFT", -1, 1)
+        np.NPTBC_CB.NPTBC_CB_BG:SetPoint("BOTTOMRIGHT", np.NPTBC_CB, "BOTTOMRIGHT", 1, -1)
+        np.NPTBC_CB.NPTBC_CB_BG:SetTexCoord(0.0009765625, 0.4130859375, 0.3671875, 0.41796875)
 
-        AddFrameBar(np.NPTBC_CB, "NPTBC_CB_BR", NPTBC_DB["BARWIDTH"], NPTBC_DB["BARHEIGHT"], 10)
-        tinsert(widthBars, np.NPTBC_CB.NPTBC_CB_BR)
-        tinsert(heightBars, np.NPTBC_CB.NPTBC_CB_BR)
-        AddTexture(np.NPTBC_CB.NPTBC_CB_BR, "Texture", CB_FRAME, "OVERLAY")
-
-        -- Spark
-        AddTexture(np.NPTBC_CB, "Spark", CB_SPARK, "OVERLAY", 3)
-        np.NPTBC_CB.Spark:SetSize(4, NPTBC_DB["BARHEIGHT"])
+        -- Spark: uicastingbar2x spark region (same as CastBar_TBC)
+        AddTexture(np.NPTBC_CB, "Spark", CB_SPRITESHEET, "OVERLAY", 3)
+        np.NPTBC_CB.Spark:SetTexCoord(0.076171875, 0.0859375, 0.796875, 0.9140625)
+        np.NPTBC_CB.Spark:SetSize(6, NPTBC_DB["BARHEIGHT"] + 8)
         np.NPTBC_CB.Spark:SetBlendMode("ADD")
         np.NPTBC_CB.Spark:Hide()
 
-        AddFrameBar(np.NPTBC_CB, "NPTBC_CBTEXT", NPTBC_DB["BARWIDTH"], 9, 30)
+        -- Text below the cast bar: name on left, time on right (matching CastBar_TBC style)
+        AddFrameBar(np.NPTBC_CB, "NPTBC_CBTEXT", NPTBC_DB["BARWIDTH"], 12, 30)
         tinsert(widthBars, np.NPTBC_CB.NPTBC_CBTEXT)
-        AddFontString(np.NPTBC_CB.NPTBC_CBTEXT, "TEXT_CUR", NPTBC_DB["BARWIDTH"], 9, 1, 1, 1, 7, "OVERLAY", "SystemFont_Tiny")
-        -- FIX: was np.NPTBC_CB.TEXT_CUR (nil), correct path is np.NPTBC_CB.NPTBC_CBTEXT.TEXT_CUR
+        np.NPTBC_CB.NPTBC_CBTEXT:ClearAllPoints()
+        np.NPTBC_CB.NPTBC_CBTEXT:SetPoint("TOPLEFT",  np.NPTBC_CB, "BOTTOMLEFT",  0, -2)
+        np.NPTBC_CB.NPTBC_CBTEXT:SetPoint("TOPRIGHT", np.NPTBC_CB, "BOTTOMRIGHT", 0, -2)
+
+        AddFontString(np.NPTBC_CB.NPTBC_CBTEXT, "TEXT_CUR", NPTBC_DB["BARWIDTH"], 12, 1, 1, 1, 7, "OVERLAY", "SystemFont_Tiny")
         tinsert(widthBars, np.NPTBC_CB.NPTBC_CBTEXT.TEXT_CUR)
         np.NPTBC_CB.NPTBC_CBTEXT.TEXT_CUR:SetJustifyH("RIGHT")
-        np.NPTBC_CB.NPTBC_CBTEXT.TEXT_CUR:SetPoint("RIGHT", np.NPTBC_CB.NPTBC_CBTEXT, "RIGHT", -4, 0)
-        AddFontString(np.NPTBC_CB.NPTBC_CBTEXT, "TEXT_NAME", NPTBC_DB["BARWIDTH"], 9, 1, 1, 1, 7, "OVERLAY", "SystemFont_Tiny")
+        np.NPTBC_CB.NPTBC_CBTEXT.TEXT_CUR:SetPoint("RIGHT", np.NPTBC_CB.NPTBC_CBTEXT, "RIGHT", 0, 0)
+
+        AddFontString(np.NPTBC_CB.NPTBC_CBTEXT, "TEXT_NAME", NPTBC_DB["BARWIDTH"], 12, 1, 1, 1, 7, "OVERLAY", "SystemFont_Tiny")
         tinsert(widthBars, np.NPTBC_CB.NPTBC_CBTEXT.TEXT_NAME)
-        np.NPTBC_CB.NPTBC_CBTEXT.TEXT_NAME:SetJustifyH("CENTER")
-        np.NPTBC_CB.NPTBC_CBTEXT.TEXT_NAME:SetPoint("CENTER", np.NPTBC_CB.NPTBC_CBTEXT, "CENTER", 0, 0)
+        np.NPTBC_CB.NPTBC_CBTEXT.TEXT_NAME:SetJustifyH("LEFT")
+        np.NPTBC_CB.NPTBC_CBTEXT.TEXT_NAME:SetPoint("LEFT", np.NPTBC_CB.NPTBC_CBTEXT, "LEFT", 0, 0)
+
+        -- Spell icon to the LEFT of the cast bar (like CastBar_TBC target bar)
+        np.NPTBC_CB.Icon = np.NPTBC_CB:CreateTexture(nil, "ARTWORK", nil, 2)
+        np.NPTBC_CB.Icon:SetSize(20, 20)
+        np.NPTBC_CB.Icon:ClearAllPoints()
+        np.NPTBC_CB.Icon:SetPoint("RIGHT", np.NPTBC_CB, "LEFT", -4, 0)
+        np.NPTBC_CB.Icon:Hide()
 
         -- Raid icon
         AddFrameBar(np, "RAID", NPTBC_DB["BARWIDTH"], NPTBC_DB["BARHEIGHT"], 40)
@@ -660,18 +734,7 @@ local function AddUF(np)
         np.RAID.Icon:ClearAllPoints()
         np.RAID.Icon:SetPoint("BOTTOM", np.RAID, "TOP", 0, -4)
 
-        -- Cast bar shield icon
-        AddTexture(np.NPTBC_CB, "Shield", nil, "ARTWORK", 1)
-        np.NPTBC_CB.Shield:SetAtlas("ui-castingbar-shield")
-        np.NPTBC_CB.Shield:SetSize(16, 16)
-        np.NPTBC_CB.Shield:ClearAllPoints()
-        np.NPTBC_CB.Shield:SetPoint("RIGHT", np.NPTBC_CB, "LEFT", -2, -2)
-
-        -- Cast bar spell icon
-        AddTexture(np.NPTBC_CB, "Icon", nil, "ARTWORK", 2)
-        np.NPTBC_CB.Icon:SetSize(10, 10)
-        np.NPTBC_CB.Icon:ClearAllPoints()
-        np.NPTBC_CB.Icon:SetPoint("CENTER", np.NPTBC_CB.Shield, "CENTER", 0, 1)
+        -- Non-interruptible shown via desaturation (like CastBar_TBC), no shield needed
 
         np.NPTBC_CB:Hide()
 
@@ -753,10 +816,16 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         plate.NPTBC:Show()
         UpdateHealth(plate, unit)
         UpdateDebuffs(plate, unit)
-        UpdatePower(plate, unit)
         UpdateTarget(plate, unit, event)
         HideCastBar(plate)
         plate.NPTBC_CB.unit = unit
+        -- Show cast bar if unit is already mid-cast when nameplate appears
+        if NPTBC_DB["CASTBAR"] then
+            ShowCastBar(plate)
+        end
+        -- UpdatePower runs last so it correctly hides the bar for enemies,
+        -- overriding the ShowPowerBar called inside HideCastBar
+        UpdatePower(plate, unit)
         local classification = UnitClassification(unit)
         if classification == "elite" then
             plate.NPTBC_HP.TYP:SetAtlas("nameplates-icon-elite-gold")
@@ -878,15 +947,16 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         if plate == nil then return end
         if plate.NPTBC == nil then return end
         if plate.NPTBC_CB then
-            plate.NPTBC_CB:SetStatusBarTexture(CB_INTERRUPTED)
-            plate.NPTBC_CB:GetStatusBarTexture():SetMask(CB_MASK)
-            plate.NPTBC_CB:GetStatusBarTexture():SetHorizTile(false)
-            local _, maxVal = plate.NPTBC_CB:GetMinMaxValues()
-            plate.NPTBC_CB:SetValue(maxVal)  -- fill bar fully
-            plate.NPTBC_CB.interruptTime = GetTime() + 0.4
-            plate.NPTBC_CB.isChannel = false
-            if plate.NPTBC_CB.Spark then plate.NPTBC_CB.Spark:Hide() end
-            plate.NPTBC_CB:Show()
+            local cb = plate.NPTBC_CB
+            cb:SetStatusBarTexture(CB_INTERRUPTED)
+            cb:GetStatusBarTexture():SetDesaturated(false)
+            cb:SetMinMaxValues(0, 1)
+            cb:SetValue(1)
+            cb.casting    = false
+            cb.channeling = false
+            cb.interruptTime = GetTime() + 0.4
+            if cb.Spark then cb.Spark:Hide() end
+            cb:Show()
         end
         return
     end
@@ -895,7 +965,9 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         if not NPTBC_DB["CASTBAR"] then return end
         local unit = ...
         local plate = C_NamePlate.GetNamePlateForUnit(unit)
-        ShowCastBar(plate)
+        if plate == nil then return end
+        if plate.NPTBC == nil then return end
+        StartCastBar(plate, unit)
         return
     end
 
@@ -905,14 +977,7 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         local plate = C_NamePlate.GetNamePlateForUnit(unit)
         if plate == nil then return end
         if plate.NPTBC == nil then return end
-        local spell, _, _, startTime, endTime = UnitChannelInfo(unit)
-        if spell then
-            plate.NPTBC_PO:SetHeight(0)  -- hide power bar while channeling
-            plate.NPTBC_CB:Show()
-            plate.NPTBC_CB.NPTBC_CBTEXT.TEXT_NAME:SetText(spell)
-            plate.NPTBC_CB:SetMinMaxValues(startTime, endTime)
-            plate.NPTBC_CB:SetValue(GetTime() * 1000)
-        end
+        StartCastBar(plate, unit)
         return
     end
 end)

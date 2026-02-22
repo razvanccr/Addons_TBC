@@ -278,7 +278,10 @@ function CastBarDFMixin:FinishSpell()
     self.channeling = false
     self._lastSparkPos    = nil
     self._lastCastTimeText = nil
-    self:Hide()
+    -- Don't hide if Edit Mode is open; keep bar visible for repositioning
+    if not (EditModeManagerFrame and EditModeManagerFrame:IsShown()) then
+        self:Hide()
+    end
 end
 
 function CastBarDFMixin:ShowSpark()
@@ -373,96 +376,58 @@ function CastBarDFMixin:SetShowTicks(showTicks)
     self.showTicks = showTicks
 end
 
--- Edit Mode integration (uses Blizzard's EditModeSystemMixin directly)
+-- Edit Mode integration: lightweight drag-to-move.
+-- Does NOT insert into registeredSystemFrames — that taints the table and causes
+-- ADDON_ACTION_FORBIDDEN / ADDON_ACTION_BLOCKED on every other Edit Mode frame.
 
-function CastBarDFMixin:RegisterWithEditMode()
-    if not EditModeManagerFrame or not Enum or not Enum.EditModeSystem then return end
+function CastBarDFMixin:SetupEditModeMovable()
+    if not EditModeManagerFrame then return end
 
-    -- Selection child frame is required by EditModeSystemMixin
-    local selection = CreateFrame("Frame", nil, self, "EditModeSystemSelectionTemplate")
-    selection:SetAllPoints(self)
-    selection:Hide()
-    self.Selection = selection
+    self:SetMovable(true)
+    self:SetClampedToScreen(true)
+    self:RegisterForDrag("LeftButton")
 
-    -- Required Edit Mode properties
-    self.system          = Enum.EditModeSystem.CastBar
-    self.systemNameString = "HUD_EDIT_MODE_CAST_BAR_LABEL"
-    self.defaultHideSelection = true
-    self.snappedFrames   = {}
-    self.downKeys        = {}
+    -- Simple selection highlight shown while Edit Mode is open
+    local highlight = CreateFrame("Frame", nil, self)
+    highlight:SetAllPoints(self)
+    highlight:Hide()
+    local highlightTex = highlight:CreateTexture(nil, "OVERLAY")
+    highlightTex:SetAllPoints(highlight)
+    highlightTex:SetTexture("Interface\\Buttons\\WHITE8X8")
+    highlightTex:SetVertexColor(0.4, 0.8, 1.0, 0.25)
+    local label = highlight:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("TOP", highlight, "BOTTOM", 0, -4)
+    label:SetText("Cast Bar")
+    self.EditModeHighlight = highlight
 
-    -- Stub so ApplySystemAnchor knows we are not a UIParent managed frame
-    self.GetManagedFrameContainer = function() return nil end
+    -- Drag only works while Edit Mode is open (mouse is disabled otherwise)
+    self:HookScript("OnDragStart", function(s)
+        s:StartMoving()
+    end)
+    self:HookScript("OnDragStop", function(s)
+        s:StopMovingOrSizing()
+        local point, _, relativePoint, x, y = s:GetPoint()
+        CastBar_TBCDB = CastBar_TBCDB or {}
+        CastBar_TBCDB.playerBarPoint = { point = point, relativePoint = relativePoint, x = x, y = y }
+    end)
 
-    -- Copy all of EditModeSystemMixin (skip OnSystemLoad — we handle registration manually)
-    for k, v in pairs(EditModeSystemMixin) do
-        if k ~= "OnSystemLoad" then
-            self[k] = v
+    EditModeManagerFrame:HookScript("OnShow", function()
+        self:EnableMouse(true)
+        -- Show bar with sample content so the user can see its size/position
+        self:SetMinMaxValues(0, 1)
+        self:SetValue(0.5)
+        if self.TextCompact then self.TextCompact:SetText("Spell Name") end
+        if self.CastTimeTextCompact then self.CastTimeTextCompact:SetText("1.5s") end
+        self:SetAlpha(1.0)
+        self:Show()
+        if self.EditModeHighlight then self.EditModeHighlight:Show() end
+    end)
+
+    EditModeManagerFrame:HookScript("OnHide", function()
+        self:EnableMouse(false)
+        if self.EditModeHighlight then self.EditModeHighlight:Hide() end
+        if not self.casting and not self.channeling then
+            self:Hide()
         end
-    end
-
-    -- Replicate what OnSystemLoad does: override SetScale/SetPoint/ClearAllPoints/visibility
-    self.SetScaleBase     = self.SetScale;  self.SetScale     = EditModeSystemMixin.SetScaleOverride
-    self.SetPointBase     = self.SetPoint;  self.SetPoint     = EditModeSystemMixin.SetPointOverride
-    self.ClearAllPointsBase = self.ClearAllPoints; self.ClearAllPoints = EditModeSystemMixin.ClearAllPointsOverride
-    self.SetShownBase     = self.SetShown;  self.SetShown     = EditModeSystemMixin.SetShownOverride
-    self.HideBase         = self.Hide;      self.Hide         = EditModeSystemMixin.HideOverride
-
-    -- Setting display info and selection back-reference
-    self.settingDisplayInfoMap = EditModeSettingDisplayInfoManager:GetSystemSettingDisplayInfoMap(self.system)
-    self.settingsDialogAnchor  = AnchorUtil.CreateAnchor("LEFT", UIParent, "CENTER", 100)
-    selection:SetSystem(self)
-
-    -- Override: guard against nil systemInfo / anchorInfo, skip PlayerFrame_AttachCastBar logic.
-    -- When anchorInfo is nil (bar never moved from default) we leave positioning to
-    -- OnAnyEditModeSystemAnchorChanged which runs after ALL frames are settled.
-    self.ApplySystemAnchor = function(s)
-        if not s.systemInfo then return end
-        if not s.systemInfo.anchorInfo then return end
-        EditModeSystemMixin.ApplySystemAnchor(s)
-    end
-
-    -- Called after every frame in registeredSystemFrames has applied its anchor.
-    -- Use it to sync our default position to wherever PlayerCastingBarFrame settled,
-    -- so the bar starts at the Blizzard default location instead of the XML fallback.
-    self.OnAnyEditModeSystemAnchorChanged = function(s)
-        if s.systemInfo and s.systemInfo.isInDefaultPosition and PlayerCastingBarFrame then
-            local point, relativeTo, relativePoint, x, y = PlayerCastingBarFrame:GetPoint()
-            if point then
-                s:ClearAllPointsBase()
-                s:SetPointBase(point, relativeTo, relativePoint, x, y)
-            end
-        end
-    end
-
-    -- Override: position/scale without PlayerFrame_AttachCastBar logic
-    self.UpdateSystemSetting = function(s, setting, entireSystemUpdate)
-        if not s.systemInfo then return end
-        EditModeSystemMixin.UpdateSystemSetting(s, setting, entireSystemUpdate)
-        if not s:IsSettingDirty(setting) then return end
-        if setting == Enum.EditModeCastBarSetting.BarSize then
-            s:SetScaleBase(s:GetSettingValue(Enum.EditModeCastBarSetting.BarSize) / 100)
-        elseif setting == Enum.EditModeCastBarSetting.ShowCastTime then
-            if s.CastTimeTextCompact then
-                s.CastTimeTextCompact:SetShown(s:GetSettingValueBool(Enum.EditModeCastBarSetting.ShowCastTime))
-            end
-        end
-        -- LockToPlayerFrame: intentionally a no-op for this bar
-        s:ClearDirtySetting(setting)
-    end
-
-    -- Override: hide bar when leaving Edit Mode (unless actively casting)
-    self.OnEditModeExit = function(s)
-        EditModeSystemMixin.OnEditModeExit(s)
-        if not s.casting and not s.channeling then
-            s:Hide()
-        end
-    end
-
-    -- Hide the LockToPlayerFrame slider from the settings dialog
-    self.ShouldShowSetting = function(s, setting)
-        if not EditModeSystemMixin.ShouldShowSetting(s, setting) then return false end
-        if setting == Enum.EditModeCastBarSetting.LockToPlayerFrame then return false end
-        return true
-    end
+    end)
 end

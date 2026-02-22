@@ -141,22 +141,15 @@
 		<Scripts>
 			<OnEvent>
 				if event == "VARIABLES_LOADED" then
-					-- Register our bar with Blizzard's Edit Mode system, replacing PlayerCastingBarFrame
-					if CastBarTBC_Player and EditModeManagerFrame and PlayerCastingBarFrame then
-						CastBarTBC_Player:RegisterWithEditMode()
-						-- Match systemIndex exactly so GetActiveLayoutSystemInfo finds us
-						CastBarTBC_Player.systemIndex = PlayerCastingBarFrame.systemIndex
-						-- Insert BEFORE PlayerCastingBarFrame (don't replace it).
-						-- PlayerCastingBarFrame must stay registered so that
-						-- EditModePlayerFrameSystemMixin:ApplySystemAnchor can safely call
-						-- PlayerCastingBarFrame:ApplySystemAnchor() without a nil systemInfo.
-						-- Being first in the list makes GetRegisteredSystemFrame return our frame.
-						for i, frame in ipairs(EditModeManagerFrame.registeredSystemFrames) do
-							if frame == PlayerCastingBarFrame then
-								table.insert(EditModeManagerFrame.registeredSystemFrames, i, CastBarTBC_Player)
-								break
-							end
-						end
+					-- Restore saved position (if the user moved the bar in a previous session)
+					if CastBar_TBCDB and CastBar_TBCDB.playerBarPoint and CastBarTBC_Player then
+						local p = CastBar_TBCDB.playerBarPoint
+						CastBarTBC_Player:ClearAllPoints()
+						CastBarTBC_Player:SetPoint(p.point, UIParent, p.relativePoint, p.x, p.y)
+					end
+					-- Set up drag-to-move via Edit Mode (safe: no table injection into Blizzard internals)
+					if CastBarTBC_Player then
+						CastBarTBC_Player:SetupEditModeMovable()
 					end
 				end
 			</OnEvent>
