@@ -1,5 +1,5 @@
-## Interface: 11508
-## Title: CastBar TBC (DragonflightUI Style)
+## Interface: 20505
+## Title: CastBar TBC
 ## Notes: Dragonflight-style cast bars - completely standalone
 ## Author: You
 ## Version: 3.0
