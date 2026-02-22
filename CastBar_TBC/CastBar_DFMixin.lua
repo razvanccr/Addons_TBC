@@ -48,7 +48,7 @@ function CastBarDFMixin:OnLoad(unit)
     self.unit = unit
     self.tickTable = ChannelTicks
     self:AddTicks(15)
-    self:SetPrecision(1, 2)
+    self:SetPrecision(1)
     self:SetCompactLayout(true)
 
     self.showTicks = true
@@ -72,11 +72,6 @@ function CastBarDFMixin:OnLoad(unit)
         border:SetTexture(addonPath .. 'uiactionbar2x')
         border:SetTexCoord(0.701171875, 0.880859375, 0.31689453125, 0.36083984375)
         self.Icon.Border = border
-    end
-
-    -- Right-side cast time text is unused; hide once here
-    if self.CastTimeText then
-        self.CastTimeText:Hide()
     end
 
     -- Register events
@@ -180,15 +175,6 @@ function CastBarDFMixin:OnUpdate(elapsed)
             self:FinishSpell()
             return
         end
-        self:SetValue(self.value)
-        self:UpdateCastTimeText()
-        if self.Spark then
-            local pos = (self.value / self.maxValue) * self:GetWidth()
-            if not self._lastSparkPos or math.abs(pos - self._lastSparkPos) >= 0.5 then
-                self.Spark:SetPoint("CENTER", self, "LEFT", pos, 0)
-                self._lastSparkPos = pos
-            end
-        end
     elseif self.channeling then
         self.value = self.value - elapsed
         if self.value <= 0 then
@@ -196,14 +182,17 @@ function CastBarDFMixin:OnUpdate(elapsed)
             self:FinishSpell()
             return
         end
-        self:SetValue(self.value)
-        self:UpdateCastTimeText()
-        if self.Spark then
-            local pos = (self.value / self.maxValue) * self:GetWidth()
-            if not self._lastSparkPos or math.abs(pos - self._lastSparkPos) >= 0.5 then
-                self.Spark:SetPoint("CENTER", self, "LEFT", pos, 0)
-                self._lastSparkPos = pos
-            end
+    else
+        return
+    end
+
+    self:SetValue(self.value)
+    self:UpdateCastTimeText()
+    if self.Spark then
+        local pos = (self.value / self.maxValue) * self:GetWidth()
+        if not self._lastSparkPos or math.abs(pos - self._lastSparkPos) >= 0.5 then
+            self.Spark:SetPoint("CENTER", self, "LEFT", pos, 0)
+            self._lastSparkPos = pos
         end
     end
 end
@@ -315,14 +304,7 @@ function CastBarDFMixin:UpdateCastTimeText()
         seconds = math.max(0, self.value)
     end
 
-    local text
-    if self.showCastTimeMaxSetting then
-        text = string.format('%.' .. self.preci .. 'f', seconds)
-            .. ' / '
-            .. string.format('%.' .. self.preciMax .. 'f', self.maxValue)
-    else
-        text = string.format('%.' .. self.preci .. 'f', seconds) .. 's'
-    end
+    local text = string.format('%.' .. self.preci .. 'f', seconds) .. 's'
 
     if text ~= self._lastCastTimeText then
         self.CastTimeTextCompact:SetText(text)
@@ -330,9 +312,8 @@ function CastBarDFMixin:UpdateCastTimeText()
     end
 end
 
-function CastBarDFMixin:SetPrecision(preci, preciMax)
-    self.preci    = preci
-    self.preciMax = preciMax
+function CastBarDFMixin:SetPrecision(preci)
+    self.preci = preci
 end
 
 function CastBarDFMixin:SetCompactLayout(bCompact)
@@ -346,10 +327,6 @@ function CastBarDFMixin:SetCompactLayout(bCompact)
             self.TextCompact:SetShown(false)
         end
     end
-end
-
-function CastBarDFMixin:SetCastTimeTextMaxShown(showCastTimeMax)
-    self.showCastTimeMaxSetting = showCastTimeMax
 end
 
 function CastBarDFMixin:SetIconShown(bShown)
@@ -394,4 +371,98 @@ end
 
 function CastBarDFMixin:SetShowTicks(showTicks)
     self.showTicks = showTicks
+end
+
+-- Edit Mode integration (uses Blizzard's EditModeSystemMixin directly)
+
+function CastBarDFMixin:RegisterWithEditMode()
+    if not EditModeManagerFrame or not Enum or not Enum.EditModeSystem then return end
+
+    -- Selection child frame is required by EditModeSystemMixin
+    local selection = CreateFrame("Frame", nil, self, "EditModeSystemSelectionTemplate")
+    selection:SetAllPoints(self)
+    selection:Hide()
+    self.Selection = selection
+
+    -- Required Edit Mode properties
+    self.system          = Enum.EditModeSystem.CastBar
+    self.systemNameString = "HUD_EDIT_MODE_CAST_BAR_LABEL"
+    self.defaultHideSelection = true
+    self.snappedFrames   = {}
+    self.downKeys        = {}
+
+    -- Stub so ApplySystemAnchor knows we are not a UIParent managed frame
+    self.GetManagedFrameContainer = function() return nil end
+
+    -- Copy all of EditModeSystemMixin (skip OnSystemLoad — we handle registration manually)
+    for k, v in pairs(EditModeSystemMixin) do
+        if k ~= "OnSystemLoad" then
+            self[k] = v
+        end
+    end
+
+    -- Replicate what OnSystemLoad does: override SetScale/SetPoint/ClearAllPoints/visibility
+    self.SetScaleBase     = self.SetScale;  self.SetScale     = EditModeSystemMixin.SetScaleOverride
+    self.SetPointBase     = self.SetPoint;  self.SetPoint     = EditModeSystemMixin.SetPointOverride
+    self.ClearAllPointsBase = self.ClearAllPoints; self.ClearAllPoints = EditModeSystemMixin.ClearAllPointsOverride
+    self.SetShownBase     = self.SetShown;  self.SetShown     = EditModeSystemMixin.SetShownOverride
+    self.HideBase         = self.Hide;      self.Hide         = EditModeSystemMixin.HideOverride
+
+    -- Setting display info and selection back-reference
+    self.settingDisplayInfoMap = EditModeSettingDisplayInfoManager:GetSystemSettingDisplayInfoMap(self.system)
+    self.settingsDialogAnchor  = AnchorUtil.CreateAnchor("LEFT", UIParent, "CENTER", 100)
+    selection:SetSystem(self)
+
+    -- Override: guard against nil systemInfo / anchorInfo, skip PlayerFrame_AttachCastBar logic.
+    -- When anchorInfo is nil (bar never moved from default) we leave positioning to
+    -- OnAnyEditModeSystemAnchorChanged which runs after ALL frames are settled.
+    self.ApplySystemAnchor = function(s)
+        if not s.systemInfo then return end
+        if not s.systemInfo.anchorInfo then return end
+        EditModeSystemMixin.ApplySystemAnchor(s)
+    end
+
+    -- Called after every frame in registeredSystemFrames has applied its anchor.
+    -- Use it to sync our default position to wherever PlayerCastingBarFrame settled,
+    -- so the bar starts at the Blizzard default location instead of the XML fallback.
+    self.OnAnyEditModeSystemAnchorChanged = function(s)
+        if s.systemInfo and s.systemInfo.isInDefaultPosition and PlayerCastingBarFrame then
+            local point, relativeTo, relativePoint, x, y = PlayerCastingBarFrame:GetPoint()
+            if point then
+                s:ClearAllPointsBase()
+                s:SetPointBase(point, relativeTo, relativePoint, x, y)
+            end
+        end
+    end
+
+    -- Override: position/scale without PlayerFrame_AttachCastBar logic
+    self.UpdateSystemSetting = function(s, setting, entireSystemUpdate)
+        if not s.systemInfo then return end
+        EditModeSystemMixin.UpdateSystemSetting(s, setting, entireSystemUpdate)
+        if not s:IsSettingDirty(setting) then return end
+        if setting == Enum.EditModeCastBarSetting.BarSize then
+            s:SetScaleBase(s:GetSettingValue(Enum.EditModeCastBarSetting.BarSize) / 100)
+        elseif setting == Enum.EditModeCastBarSetting.ShowCastTime then
+            if s.CastTimeTextCompact then
+                s.CastTimeTextCompact:SetShown(s:GetSettingValueBool(Enum.EditModeCastBarSetting.ShowCastTime))
+            end
+        end
+        -- LockToPlayerFrame: intentionally a no-op for this bar
+        s:ClearDirtySetting(setting)
+    end
+
+    -- Override: hide bar when leaving Edit Mode (unless actively casting)
+    self.OnEditModeExit = function(s)
+        EditModeSystemMixin.OnEditModeExit(s)
+        if not s.casting and not s.channeling then
+            s:Hide()
+        end
+    end
+
+    -- Hide the LockToPlayerFrame slider from the settings dialog
+    self.ShouldShowSetting = function(s, setting)
+        if not EditModeSystemMixin.ShouldShowSetting(s, setting) then return false end
+        if setting == Enum.EditModeCastBarSetting.LockToPlayerFrame then return false end
+        return true
+    end
 end

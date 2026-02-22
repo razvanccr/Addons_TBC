@@ -50,16 +50,8 @@
 				</Texture>
 			</Layer>
 
-			<!-- Flash/Glow Effects -->
+			<!-- Text Labels + Cast Time -->
 			<Layer level="OVERLAY" textureSubLevel="1">
-				<Texture parentKey="Flash" file="Interface\AddOns\CastBar_TBC\Textures\uicastingbar2x" alphaMode="ADD" hidden="true">
-					<Anchors>
-						<Anchor point="TOPLEFT" x="-1" y="1" />
-						<Anchor point="BOTTOMRIGHT" x="1" y="-1" />
-					</Anchors>
-					<TexCoords left="0.0009765625" right="0.4169921875" top="0.2421875" bottom="0.30078125" />
-				</Texture>
-
 				<!-- Spell Name Text -->
 				<FontString parentKey="Text" inherits="GameFontHighlightSmall">
 					<Size x="185" y="16" />
@@ -73,13 +65,6 @@
 					<Size x="185" y="16" />
 					<Anchors>
 						<Anchor point="BOTTOMLEFT" x="7" y="-15" />
-					</Anchors>
-				</FontString>
-
-				<!-- Cast Time Text (right-side, hidden — kept for layout reference) -->
-				<FontString parentKey="CastTimeText" inherits="GameFontHighlightLarge" hidden="true">
-					<Anchors>
-						<Anchor point="LEFT" relativePoint="RIGHT" x="10" y="0" />
 					</Anchors>
 				</FontString>
 
@@ -154,22 +139,56 @@
 	<!-- Hide Default Castbars + Slash Commands -->
 	<Frame name="CastBarTBC_HideDefaults">
 		<Scripts>
-			<OnLoad>
-				-- Hide default player castbar
-				if CastingBarFrame then
-					CastingBarFrame:UnregisterAllEvents()
-					CastingBarFrame:Hide()
+			<OnEvent>
+				if event == "VARIABLES_LOADED" then
+					-- Register our bar with Blizzard's Edit Mode system, replacing PlayerCastingBarFrame
+					if CastBarTBC_Player and EditModeManagerFrame and PlayerCastingBarFrame then
+						CastBarTBC_Player:RegisterWithEditMode()
+						-- Match systemIndex exactly so GetActiveLayoutSystemInfo finds us
+						CastBarTBC_Player.systemIndex = PlayerCastingBarFrame.systemIndex
+						-- Insert BEFORE PlayerCastingBarFrame (don't replace it).
+						-- PlayerCastingBarFrame must stay registered so that
+						-- EditModePlayerFrameSystemMixin:ApplySystemAnchor can safely call
+						-- PlayerCastingBarFrame:ApplySystemAnchor() without a nil systemInfo.
+						-- Being first in the list makes GetRegisteredSystemFrame return our frame.
+						for i, frame in ipairs(EditModeManagerFrame.registeredSystemFrames) do
+							if frame == PlayerCastingBarFrame then
+								table.insert(EditModeManagerFrame.registeredSystemFrames, i, CastBarTBC_Player)
+								break
+							end
+						end
+					end
 				end
-				if PlayerCastingBarFrame then
-					PlayerCastingBarFrame:UnregisterAllEvents()
-					PlayerCastingBarFrame:Hide()
+			</OnEvent>
+			<OnLoad>
+				self:RegisterEvent("VARIABLES_LOADED")
+
+				-- Unregister only cast-related events, preserving Edit Mode handlers
+				local castEvents = {
+					"UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP",
+					"UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED",
+					"UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_CHANNEL_START",
+					"UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_CHANNEL_UPDATE",
+					"PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED",
+				}
+
+				-- Suppress cast display by hooking Show to a no-op when not in Edit Mode
+				local function suppressFrame(frame)
+					if not frame then return end
+					for _, ev in ipairs(castEvents) do
+						frame:UnregisterEvent(ev)
+					end
+					frame:SetAlpha(0)
+					frame:HookScript("OnShow", function(f)
+						if not (EditModeManagerFrame and EditModeManagerFrame:IsShown()) then
+							f:SetAlpha(0)
+						end
+					end)
 				end
 
-				-- Hide default target castbar
-				if TargetFrameSpellBar then
-					TargetFrameSpellBar:UnregisterAllEvents()
-					TargetFrameSpellBar:Hide()
-				end
+				suppressFrame(CastingBarFrame)
+				suppressFrame(PlayerCastingBarFrame)
+				suppressFrame(TargetFrameSpellBar)
 
 				-- Test command: visually verify the player castbar is working
 				SLASH_CASTBARTEST1 = "/cbtest"
