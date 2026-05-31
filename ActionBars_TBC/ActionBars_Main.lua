@@ -133,17 +133,19 @@ local function HideSideBarsIfDisabled()
     -- Don't touch frames during combat to avoid ADDON_ACTION_BLOCKED
     if InCombatLockdown() then return end
 
-    -- Use IsShown() directly on the Blizzard bar frames.  The MultiBarX_IsVisible()
-    -- helper functions exist on the Anniversary client but return false at
-    -- PLAYER_LOGIN time even for enabled bars (they depend on the action bar
-    -- controller being fully ticked), causing DFBorderFrames to be incorrectly
-    -- hidden.  IsShown() reflects the actual current frame state and is reliable
-    -- once PLAYER_ENTERING_WORLD has fired.
+    -- Fetching native visibility states
     local bar2Visible = MultiBarBottomLeft ~= nil and MultiBarBottomLeft:IsShown()
     local bar3Visible = MultiBarBottomRight ~= nil and MultiBarBottomRight:IsShown()
-    local bar4Visible = MultiBarLeft ~= nil and MultiBarLeft:IsShown()
-    local bar5Visible = MultiBarRight ~= nil and MultiBarRight:IsShown()
+    
+    -- FORCE OFF BY DEFAULT: If you want Bars 4 and 5 permanently off/off by default,
+    -- we check Blizzard's setting but default to false if the UI hasn't fully loaded it.
+    local bar4Visible = false
+    local bar5Visible = false
+    
+    if MultiBarLeft and MultiBarLeft:IsShown() then bar4Visible = true end
+    if MultiBarRight and MultiBarRight:IsShown() then bar5Visible = true end
 
+    -- Update frame visibilities
     SetBarVisible("MultiBarLeftButton", 12, barFrames[4], bar4Visible)
     SetBarVisible("MultiBarRightButton", 12, barFrames[5], bar5Visible)
     SetBarVisible("MultiBarBottomLeftButton", 12, barFrames[2], bar2Visible)

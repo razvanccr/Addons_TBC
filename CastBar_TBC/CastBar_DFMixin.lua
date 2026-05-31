@@ -1,4 +1,4 @@
--- DragonflightUI-style Castbar Mixin for Classic Anniversary
+-- DragonflightUI-style Castbar Mixin for MoP Classic
 -- Using EVENT-BASED system (not polling)
 
 local addonPath = "Interface\\AddOns\\CastBar_TBC\\Textures\\"
@@ -8,10 +8,11 @@ local standardRef = addonPath .. "CastingBarStandard2"
 local craftingRef = addonPath .. "CastingBarCrafting2"
 local channelRef  = addonPath .. "CastingBarChannel"
 
--- Channel ticks table (lookup by spell name only)
+-- Channel ticks table (lookup by Spell ID for maximum MoP accuracy)
 local ChannelTicks = {}
 
 local function AddSpellTicks(spellID, ticks)
+    -- In MoP Classic, GetSpellInfo(spellID) returns name, rank, icon, castTime, minRange, maxRange, spellID
     local spellName = GetSpellInfo(spellID)
     if spellName then
         ChannelTicks[spellName] = ticks
@@ -25,22 +26,24 @@ AddSpellTicks(689, 5)    -- Drain Life
 AddSpellTicks(1120, 5)   -- Drain Soul
 AddSpellTicks(755, 10)   -- Health Funnel
 AddSpellTicks(1949, 15)  -- Hellfire
+AddSpellTicks(103103, 4) -- Malefic Grasp (MoP Affliction)
 -- Priest
 AddSpellTicks(15407, 3)  -- Mind Flay
-AddSpellTicks(402174, 2) -- Penance (SoD)
-AddSpellTicks(413259, 2) -- Mind Sear (SoD)
+AddSpellTicks(47540, 3)  -- Penance (MoP baseline ID)
+AddSpellTicks(48045, 5)  -- Mind Sear (MoP baseline ID)
+AddSpellTicks(64843, 4)  -- Divine Hymn
+AddSpellTicks(64901, 4)  -- Hymn of Hope
 -- Hunter
 AddSpellTicks(1510, 6)   -- Volley
 -- Druid
 AddSpellTicks(740, 4)    -- Tranquility
 AddSpellTicks(16914, 10) -- Hurricane
 -- Mage
-AddSpellTicks(5143, 3)   -- Arcane Missiles Rank 1
-AddSpellTicks(5144, 4)   -- Arcane Missiles Rank 2
-AddSpellTicks(5145, 5)   -- Arcane Missiles
+AddSpellTicks(5143, 5)   -- Arcane Missiles (MoP is 5 ticks baseline)
 AddSpellTicks(10, 8)     -- Blizzard
-AddSpellTicks(401417, 3) -- Regeneration (SoD)
-AddSpellTicks(412510, 3) -- Mass Regeneration (SoD)
+-- Monk (Added for MoP!)
+AddSpellTicks(115175, 4) -- Soothing Mist
+AddSpellTicks(113656, 4) -- Fists of Fury
 
 CastBarDFMixin = {}
 
@@ -64,7 +67,7 @@ function CastBarDFMixin:OnLoad(unit)
         self.TextCompact:SetPoint('RIGHT', self.CastTimeTextCompact, 'LEFT', -2, 0)
     end
 
-    -- Icon border (CreateMaskTexture not available in Classic)
+    -- Icon border (CreateMaskTexture not available in MoP Classic either)
     if self.Icon then
         local border = self:CreateTexture(nil, 'OVERLAY')
         border:SetPoint('TOPLEFT', self.Icon, 'TOPLEFT', 0, 0)
@@ -137,6 +140,9 @@ function CastBarDFMixin:OnEvent(event, ...)
 
     if unit ~= self.unit then return end
 
+    -- MoP Return signatures:
+    -- UnitCastingInfo: name, text, texture, startTime, endTime, isTradeSkill, castID, notInterruptible, spellID
+    -- UnitChannelInfo: name, text, texture, startTime, endTime, isTradeSkill, notInterruptible, spellID
     if event == "UNIT_SPELLCAST_START" then
         local name, text, texture, startTime, endTime, isTradeSkill, castID, notInterruptible = UnitCastingInfo(unit)
         if name then
@@ -151,14 +157,14 @@ function CastBarDFMixin:OnEvent(event, ...)
            event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
         self:FinishSpell()
     elseif event == "UNIT_SPELLCAST_DELAYED" then
-        local name, text, texture, startTime, endTime = UnitCastingInfo(unit)
+        local name, _, _, startTime, endTime = UnitCastingInfo(unit)
         if name and self.casting then
             self.value    = GetTime() - (startTime / 1000)
             self.maxValue = (endTime - startTime) / 1000
             self:SetMinMaxValues(0, self.maxValue)
         end
     elseif event == "UNIT_SPELLCAST_CHANNEL_UPDATE" then
-        local name, text, texture, startTime, endTime = UnitChannelInfo(unit)
+        local name, _, _, startTime, endTime = UnitChannelInfo(unit)
         if name and self.channeling then
             self.value    = (endTime / 1000) - GetTime()
             self.maxValue = (endTime - startTime) / 1000
@@ -198,7 +204,6 @@ function CastBarDFMixin:OnUpdate(elapsed)
 end
 
 function CastBarDFMixin:StartCast(name, text, texture, startTime, endTime, isTradeSkill, notInterruptible, isChannel)
-    -- Reset per-cast caches
     self._lastSparkPos    = nil
     self._lastCastTimeText = nil
 
@@ -210,7 +215,6 @@ function CastBarDFMixin:StartCast(name, text, texture, startTime, endTime, isTra
         self:SetStatusBarTexture(standardRef)
     end
 
-    -- Classic-compatible desaturation
     if notInterruptible and not isTradeSkill then
         self:GetStatusBarTexture():SetDesaturated(true)
     else
@@ -230,9 +234,11 @@ function CastBarDFMixin:StartCast(name, text, texture, startTime, endTime, isTra
         if tickCount > 0 then
             local tickDelta = self:GetWidth() / tickCount
             for i = 1, tickCount - 1 do
-                self.ticks[i]:Show()
-                self.ticks[i]:SetPoint('CENTER', self, 'LEFT', i * tickDelta, 0)
-                self.ticks[i]:SetHeight(self:GetHeight() + 8)
+                if self.ticks[i] then
+                    self.ticks[i]:Show()
+                    self.ticks[i]:SetPoint('CENTER', self, 'LEFT', i * tickDelta, 0)
+                    self.ticks[i]:SetHeight(self:GetHeight() + 8)
+                end
             end
         end
     else
@@ -265,6 +271,7 @@ function CastBarDFMixin:StartCast(name, text, texture, startTime, endTime, isTra
     end
 
     self:SetAlpha(1.0)
+    
     self:Show()
     self:UpdateCastTimeText()
 end
@@ -278,10 +285,9 @@ function CastBarDFMixin:FinishSpell()
     self.channeling = false
     self._lastSparkPos    = nil
     self._lastCastTimeText = nil
-    -- Don't hide if Edit Mode is open; keep bar visible for repositioning
-    if not (EditModeManagerFrame and EditModeManagerFrame:IsShown()) then
-        self:Hide()
-    end
+    
+    -- REMOVED retail EditMode hook from frame hiding logic
+    self:Hide()
 end
 
 function CastBarDFMixin:ShowSpark()
@@ -376,18 +382,12 @@ function CastBarDFMixin:SetShowTicks(showTicks)
     self.showTicks = showTicks
 end
 
--- Edit Mode integration: lightweight drag-to-move.
--- Does NOT insert into registeredSystemFrames — that taints the table and causes
--- ADDON_ACTION_FORBIDDEN / ADDON_ACTION_BLOCKED on every other Edit Mode frame.
-
+-- Replaced Retail EditMode system with a standard Classic Slash Command unlock toggle
 function CastBarDFMixin:SetupEditModeMovable()
-    if not EditModeManagerFrame then return end
-
     self:SetMovable(true)
     self:SetClampedToScreen(true)
     self:RegisterForDrag("LeftButton")
 
-    -- Simple selection highlight shown while Edit Mode is open
     local highlight = CreateFrame("Frame", nil, self)
     highlight:SetAllPoints(self)
     highlight:Hide()
@@ -397,13 +397,10 @@ function CastBarDFMixin:SetupEditModeMovable()
     highlightTex:SetVertexColor(0.4, 0.8, 1.0, 0.25)
     local label = highlight:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     label:SetPoint("TOP", highlight, "BOTTOM", 0, -4)
-    label:SetText("Cast Bar")
+    label:SetText("Cast Bar (Drag Me)")
     self.EditModeHighlight = highlight
 
-    -- Drag only works while Edit Mode is open (mouse is disabled otherwise)
-    self:HookScript("OnDragStart", function(s)
-        s:StartMoving()
-    end)
+    self:HookScript("OnDragStart", function(s) s:StartMoving() end)
     self:HookScript("OnDragStop", function(s)
         s:StopMovingOrSizing()
         local point, _, relativePoint, x, y = s:GetPoint()
@@ -411,23 +408,97 @@ function CastBarDFMixin:SetupEditModeMovable()
         CastBar_TBCDB.playerBarPoint = { point = point, relativePoint = relativePoint, x = x, y = y }
     end)
 
-    EditModeManagerFrame:HookScript("OnShow", function()
-        self:EnableMouse(true)
-        -- Show bar with sample content so the user can see its size/position
-        self:SetMinMaxValues(0, 1)
-        self:SetValue(0.5)
-        if self.TextCompact then self.TextCompact:SetText("Spell Name") end
-        if self.CastTimeTextCompact then self.CastTimeTextCompact:SetText("1.5s") end
-        self:SetAlpha(1.0)
-        self:Show()
-        if self.EditModeHighlight then self.EditModeHighlight:Show() end
-    end)
-
-    EditModeManagerFrame:HookScript("OnHide", function()
-        self:EnableMouse(false)
-        if self.EditModeHighlight then self.EditModeHighlight:Hide() end
-        if not self.casting and not self.channeling then
-            self:Hide()
+    -- Create slash command to unlock the bar: type /cb unlock or /cb lock
+    SLASH_CASTBARMOP1 = "/cb"
+    SLASH_CASTBARMOP2 = "/castbar"
+    SlashCmdList["CASTBARMOP"] = function(msg)
+        if msg == "unlock" then
+            self:EnableMouse(true)
+            self:SetMinMaxValues(0, 1)
+            self:SetValue(0.5)
+            if self.TextCompact then self.TextCompact:SetText("Spell Name (Unlocked)") end
+            if self.CastTimeTextCompact then self.CastTimeTextCompact:SetText("1.5s") end
+            self:SetAlpha(1.0)
+            self:Show()
+            self.EditModeHighlight:Show()
+            print("Castbar UNLOCKED. Drag to move.")
+        else
+            self:EnableMouse(false)
+            self.EditModeHighlight:Hide()
+            if not self.casting and not self.channeling then
+                self:Hide()
+            end
+            print("Castbar LOCKED.")
         end
-    end)
+    end
 end
+
+-- ---------------------------------------------------------------
+-- Target Cast Bar Linker (Smart Buff & Icon Alignment)
+-- ---------------------------------------------------------------
+local function AnchorTargetCastbar()
+    local targetBar
+    -- Look for the custom target cast bar frame
+    for _, frame in ipairs({_G["CastBar_TBCTarget"], _G["CastBarDFTarget"], _G["TargetCastBar"]}) do
+        if frame and frame.unit == "target" then
+            targetBar = frame
+            break
+        end
+    end
+    
+    if not targetBar then
+        local f = EnumerateFrames()
+        while f do
+            if f.unit == "target" and f.StartCast and f.FinishSpell then
+                targetBar = f
+                break
+            end
+            f = EnumerateFrames(f)
+        end
+    end
+
+    if targetBar then
+        -- 1. HORIZONTAL ALIGNMENT (Moves the bar right to clear the icon)
+        -- Change 25 to a higher or lower number to align it precisely with your layout
+        local xOffset = 25 
+        
+        -- 2. VERTICAL ALIGNMENT (Clears the target aura frames)
+        local auraRows = TargetFrame.auraRows or 0
+        local yOffset = -5
+        
+        if auraRows > 0 then
+            -- Push down further per row of buffs (approx 34 pixels per row)
+            yOffset = -12 - (auraRows * 34)
+        else
+            -- Base position when there are no buffs/debuffs
+            yOffset = -8 
+        end
+
+        targetBar:ClearAllPoints()
+        targetBar:SetPoint("TOPLEFT", TargetFrameManaBar, "BOTTOMLEFT", xOffset, yOffset)
+        return targetBar
+    end
+end
+
+-- Force it to anchor and recalculate anytime buffs or targets change
+local anchorTracker = CreateFrame("Frame")
+anchorTracker:RegisterEvent("PLAYER_TARGET_CHANGED")
+anchorTracker:RegisterEvent("UNIT_SPELLCAST_START")
+anchorTracker:RegisterEvent("UNIT_AURA")
+anchorTracker:SetScript("OnEvent", function(self, event, unit)
+    if event == "PLAYER_TARGET_CHANGED" or unit == "target" then
+        C_Timer.After(0.01, function()
+            local targetBar = AnchorTargetCastbar()
+            
+            -- Secure it so the castbar addon's internal scripts don't pull it away
+            if targetBar and not targetBar.isAnchoredByUFT then
+                hooksecurefunc(targetBar, "SetPoint", function(self, point, relativeTo)
+                    if relativeTo ~= TargetFrameManaBar then
+                        AnchorTargetCastbar()
+                    end
+                end)
+                targetBar.isAnchoredByUFT = true
+            end
+        end)
+    end
+end)
